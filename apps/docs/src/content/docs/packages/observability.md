@@ -44,26 +44,31 @@ Error tracking, performance monitoring, session replay, and OpenTelemetry tracin
 // apps/app/instrumentation.ts
 import { captureRequestError } from "@sentry/nextjs";
 import { registerOTel } from "@vercel/otel";
-import { config } from "@workspace/observability/app/otel-config";
-import { isSentryEnabled } from "@workspace/observability/keys";
+import { isObservabilityEnabled } from "@workspace/observability/server";
 
 export async function register() {
-  await import("@workspace/rpc/orpc/orpc.server");
-
-  if (!isSentryEnabled) return;
-
-  registerOTel(config);
-
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    // Node-only: these pull in the Postgres driver.
+    await import("@workspace/rpc/orpc/orpc.server");
+    const { config } = await import("@workspace/observability/app/otel-config");
+    registerOTel(config);
+
+    if (!isObservabilityEnabled) return;
     await import("@workspace/observability/app/sentry.server.config");
   }
+
   if (process.env.NEXT_RUNTIME === "edge") {
+    registerOTel({ serviceName: "app" });
+
+    if (!isObservabilityEnabled) return;
     await import("@workspace/observability/app/sentry.edge.config");
   }
 }
 
 export const onRequestError = captureRequestError;
 ```
+
+`otel-config` instruments the Drizzle client, so — like the server oRPC client — it must only be imported on the Node runtime. A static import at the top of `instrumentation.ts` lands in the edge bundle and breaks every edge route (`__import_unsupported is not defined`).
 
 ### Client-side error capture
 
